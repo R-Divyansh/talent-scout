@@ -1,0 +1,9 @@
+@'
+.env
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.pdf
+.DS_Store
+'@ | Set-Content -Encoding ascii .gitignore
