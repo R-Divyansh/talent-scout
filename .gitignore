@@ -1,4 +1,3 @@
-@'
 .env
 __pycache__/
 *.pyc
@@ -6,4 +5,8 @@ __pycache__/
 .pytest_cache/
 *.pdf
 .DS_Store
-'@ | Set-Content -Encoding ascii .gitignore
+
+# Python build artifacts
+*.egg-info/
+build/
+dist/
