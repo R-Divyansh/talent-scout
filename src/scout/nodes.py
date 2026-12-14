@@ -3,7 +3,6 @@
 A node: takes the state, does ONE job, returns a dict of the keys it changed.
 A router: takes the state, returns the NAME of the next step. It never changes state.
 """
-from collections import Counter
 
 from langgraph.types import interrupt
 
@@ -235,43 +234,7 @@ def broaden_search(state: ScoutState) -> dict:
     }
 
 
-# ---- PHASE 1 PLACEHOLDERS: analyse / write_brief / render are replaced in Phase 2 ----
 
-def analyse(state: ScoutState) -> dict:
-    """Placeholder: only simple Python counts. Phase 2 adds batching, salary stats and skills."""
-    plan = SearchPlan(**state["search_plan"])
-    variants = plan.title_variants + [state["role"]]
-    relevant = [p for p in state["postings"] if is_title_relevant(p, variants)]
-    employers = Counter(p["company"] for p in relevant if p["company"])
-    return {"stats": {
-        "postings_fetched": len(state["postings"]),
-        "relevant_postings": len(relevant),
-        "top_employers": employers.most_common(5),
-    }}
-
-
-def write_brief(state: ScoutState) -> dict:
-    """Placeholder brief. It already follows the honesty rule: say so when evidence is thin."""
-    s = state["stats"]
-    summary = (f"Found {s['relevant_postings']} relevant postings for "
-               f"{state['role']} in {state['location']}.")
-    notes = []
-    if not state.get("enough_postings"):
-        summary += " This is below our evidence threshold, so treat everything as directional only."
-        notes.append(f"Continued with only {s['relevant_postings']} relevant postings after "
-                     f"{state.get('retry_count', 0)} broadening retries.")
-    return {"brief": {"summary": summary, "top_employers": s["top_employers"]}, "run_notes": notes}
-
-
-def render(state: ScoutState) -> dict:
-    """Placeholder renderer. Phase 2 renders the full MarketBrief."""
-    brief = state["brief"]
-    lines = [f"# Market brief: {state['role']}, {state['location']}", "", brief["summary"], "", "## Top employers"]
-    lines += [f"- {name}: {n} postings" for name, n in brief["top_employers"]] or ["- none found"]
-    lines += ["", "## Run notes"] + [f"- {n}" for n in state["run_notes"]]
-    if state.get("errors"):
-        lines += ["", "## Errors"] + [f"- {e}" for e in state["errors"]]
-    return {"brief_markdown": "\n".join(lines)}
 
 
 # ======================= ROUTERS (used as conditional edges) =======================
@@ -284,7 +247,7 @@ def route_after_clarity_check(state: ScoutState) -> str:
 
 
 def route_after_check(state: ScoutState) -> str:
-    """Decision 2: enough postings -> analyse. Too few and retries left -> broaden and fetch again."""
+    """Decision 2: enough postings -> prepare batches. Too few and retries left -> broaden and fetch again."""
     if state["enough_postings"] or state.get("retry_count", 0) >= MAX_BROADEN_RETRIES:
-        return "analyse"
+        return "prepare_batches"
     return "broaden_search"
