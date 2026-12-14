@@ -1,0 +1,34 @@
+Request: Data Analyst, Bangalore
+
+Node order:
+  1. intake
+  2. assess_clarity
+  3. plan_search
+  4. approve_plan
+  5. fetch_postings
+  6. check_enough
+  7. prepare_batches
+  8. analyse_batch
+  9. analyse_batch
+  10. analyse_batch
+  11. analyse_batch
+  12. compute_stats
+  13. write_brief
+  14. render
+  15. save_preferences
+
+Run notes:
+  - Request received: 'Data Analyst, Bangalore'
+  - Assumption: Assuming any seniority level unless specified otherwise
+  - Assumption: Assuming onsite, hybrid, or remote work types are acceptable
+  - Search plan: {'country': 'in', 'where': 'Bangalore', 'title_variants': ['Data Analyst', 'Data Analytics Professional', 'Business Analyst'], 'max_days_old': 30, 'target_postings': 100, 'rationale': 'This plan targets Data Analyst positions in Bangalore within the last 30 days using relevant synonyms to maximize job discovery.'}
+  - Plan approval skipped (auto-approve).
+  - Fetch round 1: 1 tool call(s), 100 postings returned, 98 unique in total.
+  - Analysing 98 of 98 postings in 4 batch(es) of up to 25.
+  - Batch 3/4: LLM primary model, attempt 1 failed (GoogleAPIError)
+  - Batch 4/4: LLM primary model, attempt 1 failed (GoogleAPIError)
+  - LLM skill merge grouped 0 spelling variants.
+  - Saved preferences for 'sample-run1_clear': {'country': 'in'}
+
+Errors:
+  (none)

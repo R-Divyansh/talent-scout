@@ -1,0 +1,36 @@
+Request: Engineer, Texas
+
+Node order:
+  1. intake
+  2. assess_clarity
+  3. clarify
+  4. assess_clarity
+  5. plan_search
+  6. approve_plan
+  7. fetch_postings
+  8. check_enough
+  9. prepare_batches
+  10. analyse_batch
+  11. analyse_batch
+  12. analyse_batch
+  13. analyse_batch
+  14. compute_stats
+  15. write_brief
+  16. render
+  17. save_preferences
+
+Run notes:
+  - Request received: 'Engineer, Texas'
+  - Asked: What specific type of engineer are you looking for, such as Software Engineer, Mechanical Engineer, or Civil Engineer? | Answered: Software Engineer
+  - Asked: Could you specify a city or region in Texas, such as Austin, Dallas, or Houston? | Answered: Austin
+  - Assumption: Open to any seniority level unless specified later.
+  - Assumption: Open to remote, hybrid, or onsite arrangements.
+  - Search plan: {'country': 'us', 'where': 'Austin', 'title_variants': ['Software Engineer', 'Software Developer', 'Full Stack Engineer'], 'max_days_old': 30, 'target_postings': 100, 'rationale': 'This plan targets software engineering roles in Austin, Texas, using relevant synonyms to maximize job discovery within the last 30 days.'}
+  - Plan approval skipped (auto-approve).
+  - Fetch round 1: 1 tool call(s), 100 postings returned, 98 unique in total.
+  - Analysing 98 of 98 postings in 4 batch(es) of up to 25.
+  - LLM skill merge grouped 0 spelling variants.
+  - Saved preferences for 'sample-run2_ambiguous': {'country': 'us'}
+
+Errors:
+  (none)

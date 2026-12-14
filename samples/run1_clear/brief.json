@@ -1,0 +1,79 @@
+{
+  "role": "Data Analyst",
+  "location": "Bangalore",
+  "summary": "In Bangalore, 43 relevant Data Analyst postings were found from 38 distinct employers searched back 30 days. Median advertised pay is INR 1,600,000 per year, and 80% of the 20 postings with a clear level ask for senior or lead experience.",
+  "insights": [
+    {
+      "category": "demand",
+      "statement": "43 relevant postings were found (searched back 30 days). 42% were posted in the last 7 days and 100% in the last 30 days.",
+      "confidence": "High",
+      "evidence_count": 43
+    },
+    {
+      "category": "demand",
+      "statement": "Top hiring employers: Eurofins GSC IT DC (3), Smiths Detection (2), Target (2), Euromonitor (2), India’s first online school (1). 38 distinct employers in total.",
+      "confidence": "High",
+      "evidence_count": 43
+    },
+    {
+      "category": "compensation",
+      "statement": "3 of 43 relevant postings (7%) disclose pay. 0 more show only an estimated salary and were excluded.",
+      "confidence": "High",
+      "evidence_count": 43
+    },
+    {
+      "category": "compensation",
+      "statement": "Median advertised pay is INR 1,600,000 per year; the middle 50% of postings pay INR 1,525,000 to INR 1,775,000 (from 3 postings with disclosed pay).",
+      "confidence": "Low",
+      "evidence_count": 3
+    },
+    {
+      "category": "skills",
+      "statement": "Most requested skills (share of the 11 postings that name skills): SQL 55%, Python 27%, Power BI 18%, PySpark 18%, GIS 18%, DAX 9%, Power Query 9%, PL/SQL 9%.",
+      "confidence": "Medium",
+      "evidence_count": 11
+    },
+    {
+      "category": "demand",
+      "statement": "80% of the 20 postings with a clear level ask for senior or lead experience.",
+      "confidence": "Medium",
+      "evidence_count": 20
+    }
+  ],
+  "recommendations": {
+    "suggested_title": "Data Analyst",
+    "salary_band": "Pay unknown: only 3 postings disclose usable salaries, not enough to suggest a band.",
+    "top_skills": [
+      "SQL",
+      "Python",
+      "Power BI",
+      "PySpark",
+      "GIS",
+      "DAX"
+    ]
+  },
+  "hiring_outlook": {
+    "label": "Hard to fill",
+    "reason": "This role is hard to fill due to moderate posting volume, hiring activity across 38 different employers, 77% of postings from the last 14 days, and 80% of postings asking for senior or lead experience."
+  },
+  "run_notes": {
+    "questions_asked": [],
+    "answers_given": [],
+    "postings_fetched": 98,
+    "postings_analysed": 98,
+    "relevant_postings": 43,
+    "retries_used": 0,
+    "assumptions": [
+      "Assuming any seniority level unless specified otherwise",
+      "Assuming onsite, hybrid, or remote work types are acceptable",
+      "Pay is shown as advertised annual amounts in INR; no currency conversion was applied.",
+      "Salaries estimated by Adzuna (not stated by the employer) are excluded."
+    ],
+    "llm_retries": [
+      "Batch 3/4: LLM primary model, attempt 1 failed (GoogleAPIError)",
+      "Batch 4/4: LLM primary model, attempt 1 failed (GoogleAPIError)",
+      "LLM skill merge grouped 0 spelling variants."
+    ],
+    "failures": []
+  }
+}
