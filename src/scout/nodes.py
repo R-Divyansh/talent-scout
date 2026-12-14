@@ -6,7 +6,7 @@ A router: takes the state, returns the NAME of the next step. It never changes s
 
 from langgraph.types import interrupt
 from langgraph.store.base import BaseStore
-from .llm import get_llm
+from .llm import get_llm, invoke_structured
 from .schemas import ClarityCheck, SearchPlan
 from .state import ScoutState
 from .tools import SUPPORTED_COUNTRIES, dedupe_postings, is_title_relevant, search_jobs
@@ -16,6 +16,22 @@ MAX_CLARIFY_ROUNDS = 2        # at most 2 pauses, then proceed with assumptions
 MAX_BROADEN_RETRIES = 2       # the spec: broaden at most twice
 MIN_RELEVANT_POSTINGS = 20    # fewer relevant postings than this triggers a broaden
 MAX_TOOL_CALLS = 4            # safety cap on tool calls per fetch round
+
+# Tiny lookup used ONLY when the LLM is unavailable.
+COUNTRY_HINTS = {
+    "bangalore": "in",
+    "bengaluru": "in",
+    "mumbai": "in",
+    "delhi": "in",
+    "pune": "in",
+    "india": "in",
+    "texas": "us",
+    "new york": "us",
+    "california": "us",
+    "london": "gb",
+    "toronto": "ca",
+    "sydney": "au",
+}
 
 # ======================= PROMPTS =======================
 
@@ -102,25 +118,61 @@ def intake(state: ScoutState, *, store: BaseStore) -> dict:
         "run_notes": notes
     }
 
+def _fallback_clarity(request: str) -> ClarityCheck:
+    """No LLM: text before the first comma = role, the rest = location."""
+    parts = [p.strip() for p in request.split(",") if p.strip()]
+    return ClarityCheck(
+        is_clear=True, reasoning="LLM unavailable; split the request at the first comma.",
+        role=parts[0] if parts else request, location=", ".join(parts[1:]),
+        seniority="", remote="", currency="", questions=[],
+        assumptions=["The clarity check was unavailable, so the text before the first comma was taken "
+                     "as the role and the rest as the location."],
+    )
+
+
+def _fallback_plan(state: ScoutState) -> tuple[SearchPlan, list[str]]:
+    """No LLM: build a plain plan in Python. Country comes from a small lookup, then saved preferences, then 'us'."""
+    location = state.get("location") or ""
+    country = next((c for hint, c in COUNTRY_HINTS.items() if hint in location.lower()), None)
+    notes = []
+    if not country:
+        country = state.get("preferences", {}).get("country") or "us"
+        notes.append(f"Assumption: country not recognised from '{location}'; assumed '{country}'.")
+    plan = SearchPlan(country=country, where=location, title_variants=[state["role"]], max_days_old=30,
+                      target_postings=100, rationale="Default plan built in Python because the LLM was unavailable.")
+    return plan, notes
+
+
+def _widen_plan(plan: dict, attempt: int) -> SearchPlan:
+    """No LLM: fixed widening rules. Attempt 1: 90 days. Attempt 2: also drop the location (whole country)."""
+    data = dict(plan)
+    data["max_days_old"] = max(int(data["max_days_old"]), 90)
+    if attempt >= 2:
+        data["where"] = ""
+    data["rationale"] = f"Fixed-rule widening (attempt {attempt}) because the LLM was unavailable."
+    return SearchPlan(**data)
 
 def assess_clarity(state: ScoutState) -> dict:
     """Step 2a: the LLM extracts role and location and decides whether the request is clear.
 
     Called again after each clarification, so a vague answer is caught.
+    If both models fail, we parse the request ourselves and carry on.
     """
     history = "\n".join(state.get("clarifying_answers", [])) or "(none)"
     prompt = CLARITY_PROMPT.format(request=state["request"], history=history)
-    result: ClarityCheck = get_llm().with_structured_output(ClarityCheck).invoke(prompt)
+    result, llm_notes = invoke_structured(ClarityCheck, prompt)
+    if result is None:
+        llm_notes.append("LLM clarity check unavailable on both models; parsed the request by comma instead.")
+        result = _fallback_clarity(state["request"])
 
     questions = [q.strip() for q in result.questions if q.strip()][:3]
     is_clear = result.is_clear or not questions
 
-    # Saved preferences only FILL GAPS: anything the user typed wins.
     prefs = state.get("preferences", {})
     remote = result.remote or prefs.get("remote", "")
     currency = result.currency or prefs.get("currency", "")
 
-    notes = []
+    notes = list(llm_notes)
     rounds = state.get("clarify_rounds", 0)
     if is_clear or rounds >= MAX_CLARIFY_ROUNDS:
         if not result.is_clear:
@@ -138,7 +190,6 @@ def assess_clarity(state: ScoutState) -> dict:
         "clarifying_questions": [] if is_clear else questions,
         "run_notes": notes,
     }
-
 
 def clarify(state: ScoutState) -> dict:
     """Step 2b: PAUSE the graph and ask the user.
@@ -179,15 +230,19 @@ def _clean_plan(plan: SearchPlan, state: ScoutState) -> tuple[dict, list[str]]:
 
 
 def plan_search(state: ScoutState) -> dict:
-    """Step 3a: the LLM drafts the search plan (country code, location format, title variants)."""
+    """Step 3a: the LLM drafts the search plan. If it fails twice on both models, Python builds a default plan."""
     prompt = PLAN_PROMPT.format(
         role=state["role"], location=state["location"],
         seniority=state.get("seniority") or "not stated", remote=state.get("remote") or "not stated",
         default_country=state.get("preferences", {}).get("country") or "none",
     )
-    plan = get_llm().with_structured_output(SearchPlan).invoke(prompt)
-    data, notes = _clean_plan(plan, state)
-    return {"search_plan": data, "run_notes": notes + [f"Search plan: {data}"]}
+    result, llm_notes = invoke_structured(SearchPlan, prompt)
+    extra: list[str] = []
+    if result is None:
+        result, extra = _fallback_plan(state)
+        llm_notes.append("LLM search planning unavailable; used a default plan built in Python.")
+    data, notes = _clean_plan(result, state)
+    return {"search_plan": data, "run_notes": llm_notes + extra + notes + [f"Search plan: {data}"]}
 
 
 def fetch_postings(state: ScoutState) -> dict:
@@ -196,15 +251,30 @@ def fetch_postings(state: ScoutState) -> dict:
     One round of tool calls only. The retry loop lives in the graph, not here.
     """
     plan = SearchPlan(**state["search_plan"])
-    llm_with_tools = get_llm().bind_tools([search_jobs])
-    ai_message = llm_with_tools.invoke(
-        FETCH_PROMPT.format(plan=plan.model_dump_json(), max_calls=MAX_TOOL_CALLS)
-    )
-    calls = [c["args"] for c in ai_message.tool_calls][:MAX_TOOL_CALLS]
-
     notes = []
-    if not calls:   # the model answered in text instead of calling the tool: do it ourselves
-        notes.append("Model made no tool calls; using the plan's defaults directly.")
+
+    try:
+        llm_with_tools = get_llm().bind_tools([search_jobs])
+        ai_message = llm_with_tools.invoke(
+            FETCH_PROMPT.format(
+                plan=plan.model_dump_json(),
+                max_calls=MAX_TOOL_CALLS
+            )
+        )
+        calls = [c["args"] for c in ai_message.tool_calls][:MAX_TOOL_CALLS]
+
+    except Exception as exc:
+        calls = []
+        notes.append(
+            f"LLM tool-calling failed ({type(exc).__name__}); "
+            "using the plan's defaults directly."
+        )
+
+    if not calls:
+        notes.append(
+            "Model made no usable tool calls; "
+            "using the plan's defaults directly."
+        )
         calls = [
             {"what": v, "where": plan.where, "country": plan.country,
              "max_days_old": plan.max_days_old, "pages": 2}
@@ -239,18 +309,21 @@ def check_enough(state: ScoutState) -> dict:
 
 
 def broaden_search(state: ScoutState) -> dict:
-    """Step 3d: ask the LLM for a wider plan and count the retry."""
+    """Step 3d: ask the LLM for a wider plan (fixed rules if it fails) and count the retry."""
     attempt = state.get("retry_count", 0) + 1
     prompt = BROADEN_PROMPT.format(
         role=state["role"], location=state["location"],
         plan=state["search_plan"], found=state.get("relevant_count", 0), attempt=attempt,
     )
-    plan = get_llm().with_structured_output(SearchPlan).invoke(prompt)
-    data, notes = _clean_plan(plan, state)
+    result, llm_notes = invoke_structured(SearchPlan, prompt)
+    if result is None:
+        result = _widen_plan(state["search_plan"], attempt)
+        llm_notes.append("LLM broadening unavailable; widened the plan with fixed rules in Python.")
+    data, notes = _clean_plan(result, state)
     return {
         "search_plan": data,
         "retry_count": attempt,
-        "run_notes": notes + [f"Broadened search (attempt {attempt}/{MAX_BROADEN_RETRIES}): {data['rationale']}"],
+        "run_notes": llm_notes + notes + [f"Broadened search (attempt {attempt}/{MAX_BROADEN_RETRIES}): {data['rationale']}"],
     }
 
 
