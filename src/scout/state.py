@@ -34,9 +34,10 @@ class ScoutState(TypedDict, total=False):
     relevant_count: int         # postings whose title matches the role
     enough_postings: bool       # routing flag read by route_after_check
 
-    # ---- Analysis and output (Steps 4-5; filled in Phase 2) ----
-    batch_results: list[dict]
-    stats: dict                 # numbers computed in Python
+    # ---- Analysis and output (Steps 4-5) ----
+    batches: list[list[dict]]
+    batch_results: Annotated[list[dict], operator.add]
+    stats: dict
     brief: dict
     brief_markdown: str
 
