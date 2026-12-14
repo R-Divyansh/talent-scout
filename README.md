@@ -10,8 +10,6 @@ Pydantic, and Streamlit.
 
 **Live Demo:** [Talent Market Scout](https://talent-market-scout-d.streamlit.app/)
 
-**Demo Video:** Coming soon
-
 **GitHub Repository:** [R-Divyansh/talent-scout](https://github.com/R-Divyansh/talent-scout)
 
 ---
