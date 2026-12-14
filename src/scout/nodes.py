@@ -5,7 +5,7 @@ A router: takes the state, returns the NAME of the next step. It never changes s
 """
 
 from langgraph.types import interrupt
-
+from langgraph.store.base import BaseStore
 from .llm import get_llm
 from .schemas import ClarityCheck, SearchPlan
 from .state import ScoutState
@@ -51,6 +51,7 @@ Rules:
 - where: the location formatted simply, e.g. 'Bangalore' or 'Texas'.
 - title_variants: 1 to 3 titles, the exact role first, then close synonyms.
 - max_days_old: 30. target_postings: 100.
+- If the location could belong to several countries, prefer this country code: {default_country}.
 """
 
 BROADEN_PROMPT = """Our job search returned too few relevant postings. Produce a BROADER plan.
@@ -78,14 +79,27 @@ max_days_old = plan.max_days_old, pages = 2.
 # ======================= NODES =======================
 
 
-def intake(state: ScoutState) -> dict:
-    """Step 1: start a clean run. Only sets starting values; no LLM call."""
+def intake(state: ScoutState, *, store: BaseStore) -> dict:
+    """Step 1: start a clean run and load this user's saved preferences."""
     request = state["request"].strip()
+    user_id = state.get("user_id") or "default"
+
+    item = store.get(("preferences", user_id), "prefs")
+    prefs = item.value if item else {}
+
+    notes = [f"Request received: '{request}'"]
+
+    if prefs:
+        notes.append(
+            f"Loaded saved preferences for '{user_id}': {prefs}"
+        )
+
     return {
         "clarify_rounds": 0,
         "retry_count": 0,
         "postings": [],
-        "run_notes": [f"Request received: '{request}'"],
+        "preferences": prefs,
+        "run_notes": notes
     }
 
 
@@ -98,24 +112,28 @@ def assess_clarity(state: ScoutState) -> dict:
     prompt = CLARITY_PROMPT.format(request=state["request"], history=history)
     result: ClarityCheck = get_llm().with_structured_output(ClarityCheck).invoke(prompt)
 
-    questions = [q.strip() for q in result.questions if q.strip()][:3]   # enforce the 1-3 limit in code
-    # If the LLM says "not clear" but gives no question, we cannot ask anything, so proceed.
+    questions = [q.strip() for q in result.questions if q.strip()][:3]
     is_clear = result.is_clear or not questions
+
+    # Saved preferences only FILL GAPS: anything the user typed wins.
+    prefs = state.get("preferences", {})
+    remote = result.remote or prefs.get("remote", "")
+    currency = result.currency or prefs.get("currency", "")
 
     notes = []
     rounds = state.get("clarify_rounds", 0)
-    # We are about to proceed (clear, or out of clarification rounds): log assumptions.
     if is_clear or rounds >= MAX_CLARIFY_ROUNDS:
         if not result.is_clear:
             notes.append("Request still vague after clarification; proceeding with assumptions.")
         notes += [f"Assumption: {a}" for a in result.assumptions]
+        if remote and not result.remote:
+            notes.append(f"Assumption: used your saved remote preference '{remote}'.")
+        if currency and not result.currency:
+            notes.append(f"Assumption: used your saved currency preference '{currency}'.")
 
     return {
-        "role": result.role,
-        "location": result.location,
-        "seniority": result.seniority,
-        "remote": result.remote,
-        "currency": result.currency,
+        "role": result.role, "location": result.location, "seniority": result.seniority,
+        "remote": remote, "currency": currency,
         "is_clear": is_clear,
         "clarifying_questions": [] if is_clear else questions,
         "run_notes": notes,
@@ -131,7 +149,8 @@ def clarify(state: ScoutState) -> dict:
     So nothing before interrupt() may have side effects (it runs twice).
     """
     questions = state["clarifying_questions"]
-    answers = interrupt({"questions": questions, "round": state.get("clarify_rounds", 0) + 1})
+    answers = interrupt({"kind": "questions", "questions": questions,
+                         "round": state.get("clarify_rounds", 0) + 1})
 
     if isinstance(answers, str):          # tolerate a single string answer
         answers = [answers]
@@ -164,6 +183,7 @@ def plan_search(state: ScoutState) -> dict:
     prompt = PLAN_PROMPT.format(
         role=state["role"], location=state["location"],
         seniority=state.get("seniority") or "not stated", remote=state.get("remote") or "not stated",
+        default_country=state.get("preferences", {}).get("country") or "none",
     )
     plan = get_llm().with_structured_output(SearchPlan).invoke(prompt)
     data, notes = _clean_plan(plan, state)
@@ -234,7 +254,52 @@ def broaden_search(state: ScoutState) -> dict:
     }
 
 
+def approve_plan(state: ScoutState) -> dict:
+    """SECOND PAUSE: show the search plan; the user approves, edits, or cancels.
 
+    Resume value: {"approved": bool, "edits": {field: new_value}}.
+    Like clarify(), this node re-runs from the top on resume, so everything before
+    interrupt() must be free of side effects.
+    """
+    if not state.get("require_plan_approval", True):
+        return {"plan_approved": True, "run_notes": ["Plan approval skipped (auto-approve)."]}
+
+    plan = state["search_plan"]
+    decision = interrupt({"kind": "plan", "plan": plan})
+
+    if decision is True:                       # tolerate a bare "yes"
+        decision = {"approved": True, "edits": {}}
+    if not isinstance(decision, dict) or not decision.get("approved", False):
+        return {"plan_approved": False, "run_notes": ["User cancelled the run at plan approval."]}
+
+    edits = decision.get("edits") or {}
+    if not edits:
+        return {"plan_approved": True, "run_notes": ["User approved the search plan as drafted."]}
+
+    # Apply only known fields, then re-validate in Python. User input is untrusted too.
+    merged = {**plan, **{k: v for k, v in edits.items() if k in plan}}
+    if isinstance(merged["title_variants"], str):          # CLI sends "a, b, c"
+        merged["title_variants"] = [v.strip() for v in merged["title_variants"].split(",")]
+    try:
+        cleaned, notes = _clean_plan(SearchPlan(**merged), state)
+    except (ValueError, TypeError) as exc:                  # pydantic's ValidationError is a ValueError
+        return {"plan_approved": True,
+                "run_notes": [f"User edits were rejected ({type(exc).__name__}); kept the original plan."]}
+    return {"search_plan": cleaned, "plan_approved": True,
+            "run_notes": notes + [f"User edited the search plan: {sorted(edits)}"]}
+
+
+def save_preferences(state: ScoutState, *, store: BaseStore) -> dict:
+    """Last node: remember currency / remote / country for next time (long-term memory)."""
+    user_id = state.get("user_id") or "default"
+    ns = ("preferences", user_id)
+    old = store.get(ns, "prefs")
+    prefs = dict(old.value) if old else {}
+    new = {"currency": state.get("currency", ""), "remote": state.get("remote", ""),
+           "country": state["search_plan"]["country"]}
+    prefs.update({k: v for k, v in new.items() if v})      # never overwrite with empty values
+    store.put(ns, "prefs", prefs)
+    return {"run_notes": [f"Saved preferences for '{user_id}': {prefs}"]}
 
 
 # ======================= ROUTERS (used as conditional edges) =======================
@@ -251,3 +316,7 @@ def route_after_check(state: ScoutState) -> str:
     if state["enough_postings"] or state.get("retry_count", 0) >= MAX_BROADEN_RETRIES:
         return "prepare_batches"
     return "broaden_search"
+
+def route_after_approval(state: ScoutState) -> str:
+    """Decision 3: approved -> fetch; cancelled -> end."""
+    return "fetch_postings" if state.get("plan_approved", True) else "end"

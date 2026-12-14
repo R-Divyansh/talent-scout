@@ -44,3 +44,8 @@ class ScoutState(TypedDict, total=False):
     # ---- Bookkeeping ----
     run_notes: Annotated[list[str], operator.add]   # human-readable log, appended by every node
     errors: Annotated[list[str], operator.add]      # tool/API problems, appended
+    # ---- Phase 3 ----
+    user_id: str
+    preferences: dict
+    require_plan_approval: bool
+    plan_approved: bool
